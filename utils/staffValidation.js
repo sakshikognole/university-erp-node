@@ -83,12 +83,6 @@ function validateEmail(raw) {
 }
 
 function validatePhone(raw) {
-  if (!raw || raw.trim().length === 0) return 'Phone number is required.';
-  const phone = raw.trim().replace(/\s/g, '');
-  if (!/^\d+$/.test(phone)) return 'Phone number must contain only digits.';
-  if (phone.length !== 10) return 'Phone number must be exactly 10 digits.';
-  if (!PHONE_REGEX.test(phone))
-    return 'Enter a valid 10-digit Indian mobile number (starts with 6–9).';
   return '';
 }
 
