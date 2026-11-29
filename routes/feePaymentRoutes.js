@@ -9,10 +9,7 @@ router.use(verifyToken);
 // List fee records with pagination, search, status filtering, and overall summary metrics
 router.get('/', feePaymentController.getFeeRecords);
 
-// Get single fee record by ID
-router.get('/:id', feePaymentController.getFeeRecordById);
-
-// Create payment order
+// Create payment order (must be before /:id to avoid route conflict)
 router.post('/create-order', feePaymentController.createPaymentOrder);
 
 // Verify and record successful payment
@@ -22,7 +19,10 @@ router.post('/verify', feePaymentController.verifyPayment);
 // Record failed payment attempt
 router.post('/record-failure', feePaymentController.recordFailedPayment);
 
-// Get receipt by transaction ID / receipt number
+// Get receipt by transaction ID / receipt number (must be before /:id)
 router.get('/receipt/:identifier', feePaymentController.getReceipt);
+
+// Get single fee record by ID
+router.get('/:id', feePaymentController.getFeeRecordById);
 
 module.exports = router;

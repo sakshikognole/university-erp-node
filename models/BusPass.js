@@ -25,6 +25,31 @@ const busPassSchema = new mongoose.Schema(
       required: [true, 'Route ID is required'],
       index: true,
     },
+    routeName: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    stopFee: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    status: {
+      type: String,
+      enum: ['ACTIVE', 'PENDING', 'EXPIRED', 'CANCELLED'],
+      default: 'PENDING',
+    },
+    degree: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    academicYear: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     fromStop: {
       type: String,
       required: [true, 'From stop is required'],

@@ -8,8 +8,8 @@
  * API always enforce identical constraints.
  */
 
-// Staff ID: "STF" + 4-digit year + 3-digit sequence, e.g. STF2024001.
-const STAFF_ID_REGEX = /^STF\d{7}$/;
+// Staff ID: alphanumeric only (letters and/or digits), minimum 3 characters.
+const STAFF_ID_REGEX = /^[A-Za-z0-9]{3,}$/;
 
 // Name: Unicode letters, spaces, hyphens, apostrophes, dots. Min two words.
 const NAME_VALID_CHARS_REGEX = /^[A-Za-z\u00C0-\u024F\u1E00-\u1EFF'. \-]+$/;
@@ -57,9 +57,11 @@ function validateName(raw) {
 
 function validateStaffId(raw) {
   if (!raw || raw.trim().length === 0) return 'Staff ID is required.';
-  const id = raw.trim().toUpperCase();
+  const id = raw.trim();
+  if (id.length < 3) return 'Staff ID must be at least 3 characters.';
+  if (id.length > 30) return 'Staff ID must not exceed 30 characters.';
   if (!STAFF_ID_REGEX.test(id))
-    return 'Invalid Staff ID. Expected format: STF followed by 4-digit year and 3-digit number (e.g. STF2024001).';
+    return 'Staff ID must contain only letters and digits (no spaces or special characters).';
   return '';
 }
 

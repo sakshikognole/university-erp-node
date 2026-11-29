@@ -8,8 +8,8 @@
  * API always enforce identical constraints.
  */
 
-// PRN must be "PRN" + 4-digit year + 3-digit sequence, e.g. PRN2024001.
-const PRN_REGEX = /^PRN\d{7}$/;
+// PRN: alphanumeric only (letters and/or digits), minimum 3 characters.
+const PRN_REGEX = /^[A-Za-z0-9]{3,}$/;
 
 // Year of enrollment range.
 const YEAR_MIN = 1900;
@@ -47,9 +47,11 @@ function validateName(raw) {
 
 function validatePRN(raw) {
   if (!raw || raw.trim().length === 0) return 'PRN is required.';
-  const prn = raw.trim().toUpperCase();
+  const prn = raw.trim();
+  if (prn.length < 3) return 'PRN must be at least 3 characters.';
+  if (prn.length > 30) return 'PRN must not exceed 30 characters.';
   if (!PRN_REGEX.test(prn))
-    return 'Invalid PRN format. Expected format: PRN followed by 4-digit year and 3-digit number (e.g. PRN2024001).';
+    return 'PRN must contain only letters and digits (no spaces or special characters).';
   return '';
 }
 

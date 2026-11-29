@@ -476,7 +476,7 @@ exports.getRouteById = async (req, res) => {
 // Create bus route
 exports.createRoute = async (req, res) => {
   try {
-    let { routeId, hasCustomName, routeName, driverId, driverName, vehicleId, vehicleName, stops, fee, status } = req.body;
+    let { routeId, hasCustomName, routeName, driverId, driverName, vehicleId, vehicleName, stops, stopFees, fee, status } = req.body;
 
     if (routeId === undefined || routeId === null || routeId === '') {
       return res.status(400).json({ message: 'Route ID is required (number)' });
@@ -515,6 +515,14 @@ exports.createRoute = async (req, res) => {
       processedStops = stops.split(',').map(s => s.trim()).filter(s => s.length > 0);
     }
 
+    // Process stopFees array
+    let processedStopFees = [];
+    if (Array.isArray(stopFees)) {
+      processedStopFees = stopFees
+        .filter(sf => sf && typeof sf === 'object' && sf.name && String(sf.name).trim())
+        .map(sf => ({ name: String(sf.name).trim(), fee: Number(sf.fee) || 0 }));
+    }
+
     const newRoute = new BusRoute({
       routeId,
       hasCustomName: Boolean(hasCustomName),
@@ -524,6 +532,7 @@ exports.createRoute = async (req, res) => {
       vehicleId: (vehicleId || '').toString().trim(),
       vehicleName: vehicleName.trim(),
       stops: processedStops,
+      stopFees: processedStopFees,
       fee: fee !== undefined && fee !== null && fee !== '' ? Number(fee) : 0,
       status: status || 'Pending',
     });
@@ -540,7 +549,7 @@ exports.createRoute = async (req, res) => {
 exports.updateRoute = async (req, res) => {
   try {
     const { id } = req.params;
-    let { routeId, hasCustomName, routeName, driverId, driverName, vehicleId, vehicleName, stops, fee, status } = req.body;
+    let { routeId, hasCustomName, routeName, driverId, driverName, vehicleId, vehicleName, stops, stopFees, fee, status } = req.body;
 
     const route = await BusRoute.findOne({
       $or: [{ _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null }, { routeId: isNaN(id) ? null : Number(id) }],
@@ -587,6 +596,17 @@ exports.updateRoute = async (req, res) => {
         processedStops = stops.split(',').map(s => s.trim()).filter(s => s.length > 0);
       }
       route.stops = processedStops;
+    }
+
+    // Process stopFees updates
+    if (stopFees !== undefined) {
+      let processedStopFees = [];
+      if (Array.isArray(stopFees)) {
+        processedStopFees = stopFees
+          .filter(sf => sf && typeof sf === 'object' && sf.name && String(sf.name).trim())
+          .map(sf => ({ name: String(sf.name).trim(), fee: Number(sf.fee) || 0 }));
+      }
+      route.stopFees = processedStopFees;
     }
 
     await route.save();
@@ -907,6 +927,157 @@ exports.deletePass = async (req, res) => {
 };
 
 // ==========================================
+// STUDENT — SELF-SERVICE REGISTRATION
+// POST /api/transport/register
+// Body: { routeId, stopName }
+// Creates a BusPass (PENDING) + FeePayment record for the student.
+// ==========================================
+exports.registerTransport = async (req, res) => {
+  try {
+    const FeePayment = require('../models/FeePayment');
+    const User = require('../models/User');
+
+    // 1. Resolve student PRN from JWT
+    let prn = req.user?.prn || null;
+    if (!prn && req.user?.id) {
+      const userDoc = await User.findById(req.user.id).lean();
+      prn = userDoc?.prn || null;
+    }
+    if (!prn) return res.status(400).json({ message: 'Could not resolve student PRN from token.' });
+    prn = prn.trim().toUpperCase();
+
+    // 2. Find the student record
+    const student = await Student.findOne({
+      $or: [{ prn }, { prn: prn.toLowerCase() }, { prn: new RegExp(`^${prn}$`, 'i') }],
+    }).lean();
+    if (!student) return res.status(404).json({ message: 'Student record not found.' });
+
+    // 3. Validate route & stop
+    const { routeId, stopName } = req.body;
+    if (!routeId) return res.status(400).json({ message: 'Route ID is required.' });
+    if (!stopName || !String(stopName).trim()) return res.status(400).json({ message: 'Stop name is required.' });
+
+    const route = await BusRoute.findOne({ routeId: Number(routeId) }).lean();
+    if (!route) return res.status(404).json({ message: 'Bus route not found.' });
+
+    const cleanStop = String(stopName).trim();
+    // Look up the stop fee from stopFees array
+    const stopEntry = (route.stopFees || []).find(sf => sf.name.toLowerCase() === cleanStop.toLowerCase());
+    // Fallback: if stopFees is empty, check the stops array and use route base fee
+    const stopExists = stopEntry || (route.stops || []).some(s => s.toLowerCase() === cleanStop.toLowerCase());
+    if (!stopExists) return res.status(400).json({ message: `Stop "${cleanStop}" is not on this route.` });
+
+    // CRITICAL: Stop fee = final payable. Do NOT add route base fee.
+    const finalFee = stopEntry ? stopEntry.fee : (route.fee || 0);
+    if (finalFee <= 0) return res.status(400).json({ message: 'No fee configured for this stop.' });
+
+    // 4. Check for existing pass (idempotent)
+    const existingPass = await BusPass.findOne({
+      $or: [{ studentId: prn }, { studentId: prn.toLowerCase() }],
+      routeId: Number(routeId),
+    }).lean();
+
+    if (existingPass && existingPass.paymentStatus === 'PAID') {
+      return res.status(400).json({
+        message: 'You already have a paid Bus Pass for this route.',
+        pass: existingPass,
+        alreadyPaid: true,
+      });
+    }
+
+    if (existingPass && existingPass.paymentStatus === 'PENDING') {
+      // Return the existing pending pass + fee record
+      const existingFee = await FeePayment.findOne({
+        prn,
+        feeType: { $regex: /transport/i },
+        status: { $ne: 'PAID' },
+      }).sort({ updatedAt: -1 }).lean();
+      return res.status(200).json({
+        message: 'You already have a pending registration. Proceed to payment.',
+        pass: existingPass,
+        feeRecord: existingFee || null,
+        alreadyPending: true,
+      });
+    }
+
+    // 5. Generate next passId
+    const latestPass = await BusPass.findOne().sort({ createdAt: -1 });
+    let nextNum = 1001;
+    if (latestPass?.passId) {
+      const m = latestPass.passId.match(/\d+/);
+      if (m) nextNum = parseInt(m[0], 10) + 1;
+    }
+    const passId = `BP-${nextNum}`;
+    // Ensure no collision
+    const dupPass = await BusPass.findOne({ passId });
+    if (dupPass) {
+      nextNum += 1;
+    }
+    const finalPassId = dupPass ? `BP-${nextNum}` : passId;
+
+    // 6. Create BusPass with PENDING status
+    const validTill = new Date();
+    validTill.setFullYear(validTill.getFullYear() + 1);
+
+    const routeTitle = (route.routeName && route.routeName.trim()) ? route.routeName.trim() : `Route #${route.routeId}`;
+    const academicYear = `${new Date().getFullYear()}-${new Date().getFullYear() + 1}`;
+
+    const newPass = new BusPass({
+      passId: finalPassId,
+      studentId: prn,
+      studentName: student.name,
+      routeId: Number(routeId),
+      routeName: routeTitle,
+      fromStop: cleanStop,
+      toStop: 'University Campus',
+      stopFee: finalFee,
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
+      degree: student.degree || '',
+      academicYear,
+      validTill,
+    });
+    await newPass.save();
+
+    // 7. Create FeePayment record
+    const transportFeeTitle = `Transport Fee – ${routeTitle}`;
+    const existingFeeCheck = await FeePayment.findOne({
+      prn,
+      feeType: { $regex: routeTitle, $options: 'i' },
+      status: { $ne: 'PAID' },
+    });
+
+    let feeRecord = existingFeeCheck;
+    if (!feeRecord) {
+      feeRecord = await FeePayment.create({
+        prn,
+        studentName: student.name,
+        class: student.class || 'N/A',
+        division: student.division || '',
+        degree: student.degree || 'N/A',
+        academicYear,
+        semester: 'Transport',
+        feeType: transportFeeTitle,
+        totalFeeAmount: finalFee,
+        discountAmount: 0,
+        paidAmount: 0,
+        remainingAmount: finalFee,
+        status: 'PENDING',
+      });
+    }
+
+    return res.status(201).json({
+      message: 'Transport registration successful. Proceed to payment.',
+      pass: newPass,
+      feeRecord,
+    });
+  } catch (error) {
+    console.error('Error registering transport:', error);
+    res.status(500).json({ message: 'Failed to register transport', error: error.message });
+  }
+};
+
+// ==========================================
 // STUDENT — MY TRANSPORT (AUTHENTICATED)
 // GET /api/transport/my-pass
 // Returns the logged-in student's bus pass + route details.
@@ -934,24 +1105,31 @@ exports.getMyPass = async (req, res) => {
       return res.status(400).json({ message: 'Could not resolve student PRN from token.' });
     }
 
-    // Find bus pass by student PRN (case-insensitive)
-    const pass = await BusPass.findOne({
+    // Fetch all available routes for the student page
+    const allRoutes = await BusRoute.find({ status: { $in: ['ACTIVE', 'Visible', 'VISIBLE', 'Pending', 'PENDING'] } }).sort({ routeId: 1 }).lean();
+
+    // Find ALL bus passes for this student — most recent first
+    const allPasses = await BusPass.find({
       $or: [
         { studentId: prn },
         { studentId: prn.toLowerCase() },
         { studentId: new RegExp(`^${prn}$`, 'i') },
       ],
-    }).lean();
+    }).sort({ createdAt: -1 }).lean();
 
-    if (!pass) {
-      return res.status(404).json({ assigned: false, message: 'No bus pass assigned to your account.' });
+    if (!allPasses || allPasses.length === 0) {
+      return res.status(200).json({ assigned: false, message: 'No bus pass assigned to your account.', routes: allRoutes });
     }
 
-    // Fetch the full route details
+    // Prefer the most recent PAID pass; fall back to the most recent PENDING pass
+    const paidPass = allPasses.find(p => p.paymentStatus === 'PAID');
+    const pendingPass = allPasses.find(p => p.paymentStatus === 'PENDING');
+    const pass = paidPass || pendingPass || allPasses[0];
+
+    // Fetch the full route details for the primary pass
     const route = await BusRoute.findOne({ routeId: pass.routeId }).lean();
 
     // Fetch the fee payment record for this student + transport fee type
-    // Sort by updatedAt descending to get the most recently updated record
     const FeePayment = require('../models/FeePayment');
     let transportFeeRecord = await FeePayment.findOne({
       prn: prn,
@@ -960,7 +1138,20 @@ exports.getMyPass = async (req, res) => {
         { feeType: { $regex: /bus/i } },
         { feeType: { $regex: `Route #${pass.routeId}` } },
       ],
+      status: { $ne: 'PAID' },
     }).sort({ updatedAt: -1 }).lean();
+
+    // If primary pass is PAID, also look for a PAID fee record
+    if (!transportFeeRecord) {
+      transportFeeRecord = await FeePayment.findOne({
+        prn: prn,
+        $or: [
+          { feeType: { $regex: /transport/i } },
+          { feeType: { $regex: /bus/i } },
+          { feeType: { $regex: `Route #${pass.routeId}` } },
+        ],
+      }).sort({ updatedAt: -1 }).lean();
+    }
 
     // Broaden search if still not found — look for any fee record matching route name
     if (!transportFeeRecord && route) {
@@ -974,8 +1165,10 @@ exports.getMyPass = async (req, res) => {
     return res.status(200).json({
       assigned: true,
       pass,
+      passes: allPasses,
       route: route || null,
       feeRecord: transportFeeRecord || null,
+      routes: allRoutes,
     });
   } catch (error) {
     console.error('Error fetching student transport pass:', error);

@@ -578,7 +578,7 @@ exports.verifyPayment = async (req, res) => {
             ],
             paymentStatus: { $ne: 'PAID' }, // only update if not already paid
           },
-          { $set: { paymentStatus: 'PAID' } },
+          { $set: { paymentStatus: 'PAID', status: 'ACTIVE' } },
           { new: true }
         );
 
@@ -629,9 +629,14 @@ exports.verifyPayment = async (req, res) => {
                 studentId: cleanPrn,
                 studentName: studentDetails?.name || feeRecord?.studentName || cleanPrn,
                 routeId: matchedRoute.routeId,
+                routeName: matchedRoute.routeName || `Route #${matchedRoute.routeId}`,
                 fromStop: matchedRoute.stops?.[0] || 'Campus',
                 toStop: matchedRoute.stops?.[matchedRoute.stops.length - 1] || 'University Campus',
+                stopFee: payAmountInRupees,
+                status: 'ACTIVE',
                 paymentStatus: 'PAID',
+                degree: studentDetails?.degree || feeRecord?.degree || '',
+                academicYear: feeRecord?.academicYear || (() => { const y = new Date().getFullYear(); return `${y}-${y + 1}`; })(),
                 validTill,
               });
               await newPass.save();
@@ -688,6 +693,11 @@ exports.verifyPayment = async (req, res) => {
       status: feeRecord?.status || 'PAID',
       paymentMethod: 'Razorpay',
       paidAt: new Date().toISOString(),
+      // Transport-specific fields from activated bus pass
+      routeName: autoBusPass?.routeName || '',
+      selectedStop: autoBusPass?.fromStop || '',
+      busPassId: autoBusPass?.passId || '',
+      stopFee: autoBusPass?.stopFee || 0,
     };
 
     return res.status(200).json({
@@ -794,6 +804,14 @@ exports.getReceipt = async (req, res) => {
       transactionId: tx?.transactionId || generateTransactionId(),
       razorpayPaymentId: tx?.razorpayPaymentId || 'N/A',
       razorpayOrderId: tx?.razorpayOrderId || 'N/A',
+      // Student fields — look up from Student collection for correctness
+      prn: feeRecord.prn || '',
+      studentName: feeRecord.studentName || '',
+      class: feeRecord.class || '',
+      degree: feeRecord.degree || '',
+      academicYear: feeRecord.academicYear || '',
+      semester: feeRecord.semester || '',
+      feeType: feeRecord.feeType || '',
       totalFeeAmount: feeRecord.totalFeeAmount,
       discountAmount: feeRecord.discountAmount,
       amountPaidThisTransaction: tx?.amount || feeRecord.paidAmount,
@@ -803,6 +821,40 @@ exports.getReceipt = async (req, res) => {
       paymentMethod: tx?.paymentMethod || 'Razorpay',
       paidAt: tx?.paidAt || feeRecord.updatedAt,
     };
+
+    // Backfill student info from Student model if missing
+    if (feeRecord.prn) {
+      try {
+        const Student = require('../models/Student');
+        const stdClean = feeRecord.prn.trim().toUpperCase();
+        const stdDoc = await Student.findOne({
+          $or: [{ prn: stdClean }, { prn: stdClean.toLowerCase() }],
+        }).lean();
+        if (stdDoc) {
+          if (!receipt.studentName) receipt.studentName = stdDoc.name;
+          if (!receipt.class) receipt.class = stdDoc.class;
+          if (!receipt.degree) receipt.degree = stdDoc.degree;
+        }
+      } catch (e) { /* non-fatal */ }
+    }
+
+    // Enrich receipt with transport route/stop details if transport payment
+    if (/transport|bus|route/i.test(feeRecord.feeType)) {
+      try {
+        const BusPass = require('../models/BusPass');
+        const passDoc = await BusPass.findOne({
+          $or: [
+            { studentId: feeRecord.prn },
+            { studentId: (feeRecord.prn || '').toLowerCase() },
+          ],
+        }).sort({ updatedAt: -1 }).lean();
+        if (passDoc) {
+          receipt.routeName = passDoc.routeName || `Route #${passDoc.routeId}`;
+          receipt.selectedStop = passDoc.fromStop || '';
+          receipt.busPassId = passDoc.passId || '';
+        }
+      } catch (e) { /* non-fatal */ }
+    }
 
     return res.status(200).json({
       success: true,

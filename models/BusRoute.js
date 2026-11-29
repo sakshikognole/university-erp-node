@@ -39,6 +39,10 @@ const busRouteSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    stopFees: {
+      type: [{ name: { type: String, trim: true }, fee: { type: Number, default: 0, min: 0 } }],
+      default: [],
+    },
     fee: {
       type: Number,
       default: 0,
