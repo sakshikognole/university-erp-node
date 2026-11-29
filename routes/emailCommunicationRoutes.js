@@ -20,7 +20,7 @@ const { sendEmail } = require('../controllers/emailCommunicationController');
 router.post(
   '/send',
   verifyToken,
-  authorizeRole('SUPER_ADMIN', 'SUB_ADMIN'),
+  authorizeRole('SUPER_ADMIN', 'SUB_ADMIN', 'TEACHER', 'FACULTY'),
   sendEmail
 );
 
