@@ -7,6 +7,9 @@ const authorizeRole = require('../middleware/authorizeRole');
 // Marks published — called by teacher/admin after saving marks (not student-only)
 router.post('/marks-published', verifyToken, authorizeRole('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'TEACHER', 'FACULTY', 'STAFF', 'STUDENT'), notificationController.notifyMarksPublished);
 
+// Payment failed — called by student's browser on the PaymentFailure page
+router.post('/payment-failed', verifyToken, authorizeRole('STUDENT'), notificationController.notifyPaymentFailed);
+
 // All remaining notification routes require student auth
 router.use(verifyToken);
 router.use(authorizeRole('STUDENT'));

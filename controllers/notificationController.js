@@ -3,14 +3,11 @@ const { createNotification } = require('../utils/notificationHelper');
 
 /**
  * GET /api/notifications/my
- * Returns all notifications for the authenticated student (by PRN).
  */
 exports.getMyNotifications = async (req, res) => {
   try {
     const prn = req.user?.prn;
-    if (!prn) {
-      return res.status(403).json({ message: 'Student PRN not found in token.' });
-    }
+    if (!prn) return res.status(403).json({ message: 'Student PRN not found in token.' });
     const notifications = await Notification.find({ studentId: prn }).sort({ createdAt: -1 });
     return res.status(200).json({ notifications });
   } catch (error) {
@@ -21,9 +18,8 @@ exports.getMyNotifications = async (req, res) => {
 
 /**
  * POST /api/notifications/marks-published
- * Called from the frontend (ExamMarksPage) after Spring saves marks successfully.
- * Body: { prns: [array of PRN strings], examName, subject, section (T1/T2/SEE) }
- * Auth: any authenticated user (teacher/admin who saved the marks).
+ * Called from frontend ExamMarksPage after Spring saves marks.
+ * Body: { prns, examName, subject, section }
  */
 exports.notifyMarksPublished = async (req, res) => {
   try {
@@ -50,42 +46,39 @@ exports.notifyMarksPublished = async (req, res) => {
 };
 
 /**
- * PATCH /api/notifications/:id/read
- * Marks a single notification as read (must belong to the authenticated student).
+ * POST /api/notifications/payment-failed
+ * Called from frontend PaymentFailure page for the logged-in student.
+ * Body: { feeType, amount, orderId }
  */
-exports.markOneRead = async (req, res) => {
+exports.notifyPaymentFailed = async (req, res) => {
   try {
     const prn = req.user?.prn;
-    if (!prn) {
-      return res.status(403).json({ message: 'Student PRN not found in token.' });
-    }
-    const notifications = await Notification.find({ studentId: prn }).sort({ createdAt: -1 });
-    return res.status(200).json({ notifications });
+    if (!prn) return res.status(403).json({ message: 'Student PRN not found in token.' });
+    const { feeType, amount, orderId } = req.body;
+    const amtStr = amount ? `₹${Number(amount).toLocaleString('en-IN')} for ` : '';
+    const message = `Your payment of ${amtStr}"${feeType || 'fee'}" could not be completed. Please retry from the Fee Payment page.`;
+    await createNotification(prn, 'fee', 'Payment Failed', message, { orderId, feeType, failed: true });
+    return res.status(200).json({ message: 'Failure notification created.' });
   } catch (error) {
-    console.error('getMyNotifications error:', error);
-    return res.status(500).json({ message: 'Failed to fetch notifications.', error: error.message });
+    console.error('notifyPaymentFailed error:', error);
+    return res.status(500).json({ message: 'Failed to create failure notification.', error: error.message });
   }
 };
 
 /**
  * PATCH /api/notifications/:id/read
- * Marks a single notification as read (must belong to the authenticated student).
  */
 exports.markOneRead = async (req, res) => {
   try {
     const prn = req.user?.prn;
-    if (!prn) {
-      return res.status(403).json({ message: 'Student PRN not found in token.' });
-    }
+    if (!prn) return res.status(403).json({ message: 'Student PRN not found in token.' });
     const { id } = req.params;
     const updated = await Notification.findOneAndUpdate(
       { _id: id, studentId: prn },
       { $set: { isRead: true } },
       { new: true }
     );
-    if (!updated) {
-      return res.status(404).json({ message: 'Notification not found.' });
-    }
+    if (!updated) return res.status(404).json({ message: 'Notification not found.' });
     return res.status(200).json({ message: 'Marked as read.', notification: updated });
   } catch (error) {
     console.error('markOneRead error:', error);
@@ -95,14 +88,11 @@ exports.markOneRead = async (req, res) => {
 
 /**
  * PATCH /api/notifications/read-all
- * Marks all notifications for the authenticated student as read.
  */
 exports.markAllRead = async (req, res) => {
   try {
     const prn = req.user?.prn;
-    if (!prn) {
-      return res.status(403).json({ message: 'Student PRN not found in token.' });
-    }
+    if (!prn) return res.status(403).json({ message: 'Student PRN not found in token.' });
     await Notification.updateMany({ studentId: prn }, { $set: { isRead: true } });
     return res.status(200).json({ message: 'All notifications marked as read.' });
   } catch (error) {
