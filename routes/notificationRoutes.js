@@ -4,7 +4,10 @@ const notificationController = require('../controllers/notificationController');
 const verifyToken = require('../middleware/verifyToken');
 const authorizeRole = require('../middleware/authorizeRole');
 
-// All notification routes require authentication
+// Marks published — called by teacher/admin after saving marks (not student-only)
+router.post('/marks-published', verifyToken, authorizeRole('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN', 'TEACHER', 'FACULTY', 'STAFF', 'STUDENT'), notificationController.notifyMarksPublished);
+
+// All remaining notification routes require student auth
 router.use(verifyToken);
 router.use(authorizeRole('STUDENT'));
 

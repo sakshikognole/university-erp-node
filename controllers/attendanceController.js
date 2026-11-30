@@ -91,21 +91,12 @@ exports.submitAttendance = async (req, res) => {
 
     const presentStudents = record.students.filter((s) => s.present);
 
-    // Fire-and-forget: create notifications for each student in this attendance record
+    // Fire-and-forget: low attendance warning only
     (async () => {
       try {
         for (const s of record.students) {
           if (!s.prn) continue;
           try {
-            // Plain attendance notification
-            await createNotification(
-              s.prn,
-              'attendance',
-              'Attendance Recorded',
-              'Your attendance has been recorded for ' + record.subjectName + ' on ' + record.date + '.',
-              { attendanceId: record._id, present: s.present }
-            );
-
             // Low attendance warning: compute per-subject attendance %
             const allRecords = await Attendance.find({
               subjectName: record.subjectName,
@@ -131,7 +122,7 @@ exports.submitAttendance = async (req, res) => {
                   s.prn,
                   'attendance',
                   'Low Attendance Warning',
-                  'Your attendance in ' + record.subjectName + ' is below 75%. Please attend more classes.',
+                  'Your attendance in ' + record.subjectName + ' is below 75% (' + Math.round(percentage) + '%). Please attend more classes.',
                   { attendanceId: record._id, percentage: Math.round(percentage * 100) / 100 }
                 );
               }
