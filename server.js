@@ -36,6 +36,8 @@ const submissionRoutes = require('./routes/submissionRoutes');
 const academicResourceRoutes = require('./routes/academicResourceRoutes');
 const roleRoutes = require('./routes/roleRoutes');
 const departmentRoutes = require('./routes/departmentRoutes');
+const studentRoutes = require('./routes/studentRoutes');
+const staffRoutes   = require('./routes/staffRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -58,6 +60,8 @@ app.get('/', (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/super-admin', superAdminRoutes);
+app.use('/api/students', studentRoutes);
+app.use('/api/staff',    staffRoutes);
 // Password Management demo module — isolated from existing auth routes
 app.use('/api/password-mgmt', passwordManagementRoutes);
 app.use('/api/venues', venueRoutes);
