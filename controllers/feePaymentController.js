@@ -301,6 +301,29 @@ exports.createPaymentOrder = async (req, res) => {
         }
       }
     }
+
+    // For DB-backed transport fee records (self-registration path), also enforce the
+    // one-active-pass-per-student rule before creating a Razorpay order.
+    const isTransportFeeRecord = feeRecord && feeRecord.feeType && /transport|bus|route/i.test(feeRecord.feeType);
+    if (!isTrnLocalId && isTransportFeeRecord) {
+      const resolvedPrn = req.user?.prn || feeRecord?.prn || null;
+      if (resolvedPrn) {
+        const BusPass = require('../models/BusPass');
+        const cleanPrn = resolvedPrn.trim().toUpperCase();
+        const existingPass = await BusPass.findOne({
+          $or: [{ studentId: cleanPrn }, { studentId: cleanPrn.toLowerCase() }],
+          paymentStatus: 'PAID',
+        }).lean();
+        if (existingPass) {
+          return res.status(400).json({
+            success: false,
+            message: `Bus Pass ${existingPass.passId} is already active. A student can only hold one active bus pass at a time.`,
+            alreadyPaid: true,
+            busPass: existingPass,
+          });
+        }
+      }
+    }
     // ── End duplicate payment guard ─────────────────────────────────────────
 
     const payableAmount = amount ? Number(amount) : (feeRecord?.remainingAmount || 0);
@@ -663,9 +686,9 @@ exports.verifyPayment = async (req, res) => {
           }
         }
 
-        // ── Notify Super Admin via AuditLog only ────────────────────────
-        // No SystemAnnouncement is created — that would broadcast to all users.
-        // AuditLog is visible only to Super Admin in the audit trail.
+        // ── Notify Admin via Notification document ──────────────────────────
+        // Stored with studentId:'ADMIN' so it's only visible to admin queries.
+        // Duplicate guard: skip if a notification for this passId + event exists.
         if (isNewNotification && autoBusPass) {
           try {
             const AuditLog = require('../models/AuditLog');
@@ -678,6 +701,56 @@ exports.verifyPayment = async (req, res) => {
             });
           } catch (notifErr) {
             console.error('AuditLog notification error (non-fatal):', notifErr.message);
+          }
+
+          // Admin notification via Notification model
+          try {
+            const Notification = require('../models/Notification');
+            const dupAdminNotif = await Notification.findOne({
+              studentId: 'ADMIN',
+              'metadata.passId': autoBusPass.passId,
+              'metadata.event': 'BUS_PASS_PAYMENT_CONFIRMED',
+            }).lean();
+            if (!dupAdminNotif) {
+              await Notification.create({
+                studentId: 'ADMIN',
+                type: 'payment',
+                title: 'Bus Pass Payment Confirmed',
+                message: `Student PRN: ${cleanPrn} (${studentDetails?.name || cleanPrn}) has completed payment for Bus Pass ${autoBusPass.passId} on Route #${autoBusPass.routeId}. Payment ID: ${razorpay_payment_id}. Amount: ₹${payAmountInRupees}.`,
+                metadata: {
+                  passId: autoBusPass.passId,
+                  studentPrn: cleanPrn,
+                  studentName: studentDetails?.name || cleanPrn,
+                  routeId: autoBusPass.routeId,
+                  razorpayPaymentId: razorpay_payment_id,
+                  amount: payAmountInRupees,
+                  event: 'BUS_PASS_PAYMENT_CONFIRMED',
+                },
+              });
+            }
+          } catch (adminNotifErr) {
+            console.error('Admin notification error (non-fatal):', adminNotifErr.message);
+          }
+
+          // Student notification — Bus Pass Activated
+          try {
+            const Notification = require('../models/Notification');
+            const dupStudentNotif = await Notification.findOne({
+              studentId: cleanPrn,
+              'metadata.passId': autoBusPass.passId,
+              'metadata.event': 'BUS_PASS_ACTIVATED',
+            }).lean();
+            if (!dupStudentNotif) {
+              await createNotification(
+                cleanPrn,
+                'announcement',
+                'Bus Pass Activated',
+                `Your Bus Pass (${autoBusPass.passId}) is now active for Route #${autoBusPass.routeId}${autoBusPass.routeName ? ' — ' + autoBusPass.routeName : ''}. Boarding from: ${autoBusPass.fromStop || '—'}. Valid till: ${autoBusPass.validTill ? new Date(autoBusPass.validTill).toLocaleDateString('en-IN') : '—'}.`,
+                { passId: autoBusPass.passId, routeId: autoBusPass.routeId, event: 'BUS_PASS_ACTIVATED' }
+              );
+            }
+          } catch (studentNotifErr) {
+            console.error('Student bus pass activation notification error (non-fatal):', studentNotifErr.message);
           }
         }
       }

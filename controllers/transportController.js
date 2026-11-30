@@ -3,6 +3,8 @@ const Driver   = require('../models/Driver');
 const Vehicle  = require('../models/Vehicle');
 const BusPass  = require('../models/BusPass');
 const Student  = require('../models/Student');
+const { createNotification } = require('../utils/notificationHelper');
+const Notification = require('../models/Notification');
 
 // ── Shared backend validation (mirrors transportValidation.js on the frontend) ──
 
@@ -661,7 +663,16 @@ exports.getNextPassId = async (req, res) => {
 // Get all bus passes
 exports.getPasses = async (req, res) => {
   try {
-    const passes = await BusPass.find().sort({ createdAt: -1 });
+    // Defect 2: students see only their own passes; admins see all
+    let filter = {};
+    if (req.user && req.user.role === 'STUDENT') {
+      const prn = req.user.prn;
+      if (!prn) return res.status(403).json({ message: 'Student PRN not found in token.' });
+      filter = {
+        $or: [{ studentId: prn }, { studentId: prn.trim().toUpperCase() }, { studentId: prn.trim().toLowerCase() }],
+      };
+    }
+    const passes = await BusPass.find(filter).sort({ createdAt: -1 });
     res.json(passes);
   } catch (error) {
     console.error('Error fetching bus passes:', error);
@@ -792,7 +803,36 @@ exports.createPass = async (req, res) => {
       validTill: new Date(validTill),
     });
 
+    // Defect 4: reject if the selected route is inactive
+    const selectedRoute = await BusRoute.findOne({ routeId: Number(routeId) }).lean();
+    if (!selectedRoute) {
+      return res.status(400).json({ message: 'Selected route does not exist.' });
+    }
+    if ((selectedRoute.status || '').toUpperCase() === 'INACTIVE') {
+      return res.status(400).json({ message: 'Cannot create Bus Pass. The selected route is inactive.' });
+    }
+
     await newPass.save();
+
+    // Defect 3: notify the student about their new bus pass (with duplicate guard)
+    try {
+      const dupNotif = await Notification.findOne({
+        studentId: student.prn,
+        'metadata.passId': cleanPassId,
+        'metadata.event': 'BUS_PASS_CREATED',
+      }).lean();
+      if (!dupNotif) {
+        await createNotification(
+          student.prn,
+          'announcement',
+          'Bus Pass Issued',
+          `Your Bus Pass (${cleanPassId}) has been issued for Route #${routeId}${selectedRoute.routeName ? ' — ' + selectedRoute.routeName : ''}. Boarding from: ${fromStop.trim()}. Valid till: ${new Date(validTill).toLocaleDateString('en-IN')}.`,
+          { passId: cleanPassId, routeId: Number(routeId), event: 'BUS_PASS_CREATED' }
+        );
+      }
+    } catch (notifErr) {
+      console.error('Bus pass creation notification error (non-fatal):', notifErr.message);
+    }
 
     // ── Auto-create FeePayment record when pass is issued as PENDING ───────
     // This ensures the student can pay through the existing Fee Payment module.
@@ -972,6 +1012,20 @@ exports.registerTransport = async (req, res) => {
     if (finalFee <= 0) return res.status(400).json({ message: 'No fee configured for this stop.' });
 
     // 4. Check for existing pass (idempotent)
+    // Global check: reject if the student already has a PAID pass on ANY route.
+    const existingActivePass = await BusPass.findOne({
+      $or: [{ studentId: prn }, { studentId: prn.toLowerCase() }],
+      paymentStatus: 'PAID',
+    }).lean();
+    if (existingActivePass) {
+      return res.status(400).json({
+        message: `You already have an active Bus Pass (${existingActivePass.passId}) on Route #${existingActivePass.routeId}. A student can only hold one active bus pass at a time.`,
+        pass: existingActivePass,
+        alreadyPaid: true,
+      });
+    }
+
+    // Per-route check: allow resuming a pending registration on the same route.
     const existingPass = await BusPass.findOne({
       $or: [{ studentId: prn }, { studentId: prn.toLowerCase() }],
       routeId: Number(routeId),

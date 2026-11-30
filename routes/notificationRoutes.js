@@ -10,6 +10,11 @@ router.post('/marks-published', verifyToken, authorizeRole('SUPER_ADMIN', 'ADMIN
 // Payment failed — called by student's browser on the PaymentFailure page
 router.post('/payment-failed', verifyToken, authorizeRole('STUDENT'), notificationController.notifyPaymentFailed);
 
+// Admin notification routes — admin roles only (must precede the student-only block)
+router.get('/admin', verifyToken, authorizeRole('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN'), notificationController.getAdminNotifications);
+router.patch('/admin/read-all', verifyToken, authorizeRole('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN'), notificationController.markAllAdminNotificationsRead);
+router.patch('/admin/:id/read', verifyToken, authorizeRole('SUPER_ADMIN', 'ADMIN', 'SUB_ADMIN'), notificationController.markAdminNotificationRead);
+
 // All remaining notification routes require student auth
 router.use(verifyToken);
 router.use(authorizeRole('STUDENT'));

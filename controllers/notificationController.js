@@ -2,6 +2,55 @@ const Notification = require('../models/Notification');
 const { createNotification } = require('../utils/notificationHelper');
 
 /**
+ * GET /api/notifications/admin
+ * Returns notifications stored with studentId:'ADMIN' (admin-targeted events).
+ * Only accessible by SUPER_ADMIN, ADMIN, SUB_ADMIN roles.
+ */
+exports.getAdminNotifications = async (req, res) => {
+  try {
+    const notifications = await Notification.find({ studentId: 'ADMIN' }).sort({ createdAt: -1 });
+    return res.status(200).json({ notifications });
+  } catch (error) {
+    console.error('getAdminNotifications error:', error);
+    return res.status(500).json({ message: 'Failed to fetch admin notifications.', error: error.message });
+  }
+};
+
+/**
+ * PATCH /api/notifications/admin/:id/read
+ * Marks a single admin notification as read.
+ */
+exports.markAdminNotificationRead = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const updated = await Notification.findOneAndUpdate(
+      { _id: id, studentId: 'ADMIN' },
+      { $set: { isRead: true } },
+      { new: true }
+    );
+    if (!updated) return res.status(404).json({ message: 'Admin notification not found.' });
+    return res.status(200).json({ message: 'Marked as read.', notification: updated });
+  } catch (error) {
+    console.error('markAdminNotificationRead error:', error);
+    return res.status(500).json({ message: 'Failed to mark admin notification as read.', error: error.message });
+  }
+};
+
+/**
+ * PATCH /api/notifications/admin/read-all
+ * Marks all admin notifications as read.
+ */
+exports.markAllAdminNotificationsRead = async (req, res) => {
+  try {
+    await Notification.updateMany({ studentId: 'ADMIN' }, { $set: { isRead: true } });
+    return res.status(200).json({ message: 'All admin notifications marked as read.' });
+  } catch (error) {
+    console.error('markAllAdminNotificationsRead error:', error);
+    return res.status(500).json({ message: 'Failed to mark all admin notifications as read.', error: error.message });
+  }
+};
+
+/**
  * GET /api/notifications/my
  */
 exports.getMyNotifications = async (req, res) => {
