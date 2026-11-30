@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const SystemAnnouncement = require('../models/SystemAnnouncement');
 const AuditLog = require('../models/AuditLog');
 const { cloudinary } = require('../config/cloudinary');
+const Student = require('../models/Student');
+const { createNotification } = require('../utils/notificationHelper');
 
 // ── Audit helper ─────────────────────────────────────────────────────────────
 const logAudit = async (action, req, details) => {
@@ -326,6 +328,37 @@ exports.createAnnouncement = async (req, res) => {
     const populated = await SystemAnnouncement.findById(announcement._id)
       .populate('departments', 'departmentId name')
       .populate('createdBy', 'name email');
+
+    // Fire-and-forget: fan-out system announcement notifications to relevant students
+    (async () => {
+      try {
+        let students = [];
+        const depts = populated.departments || [];
+        if (depts.length === 0) {
+          // No specific departments — notify all students
+          students = await Student.find({}).limit(500).lean();
+        } else {
+          const deptNames = depts.map((d) => d.name).filter(Boolean);
+          if (deptNames.length > 0) {
+            students = await Student.find({
+              degree: { $regex: deptNames.join('|'), $options: 'i' },
+            }).limit(500).lean();
+          }
+        }
+        for (const student of students) {
+          if (!student.prn) continue;
+          await createNotification(
+            student.prn,
+            'announcement',
+            populated.title,
+            populated.description || populated.title,
+            { announcementId: populated._id, systemAnnouncementId: populated.announcementId }
+          );
+        }
+      } catch (fanOutErr) {
+        console.error('SystemAnnouncement fan-out notification error (non-fatal):', fanOutErr.message);
+      }
+    })();
 
     return res.status(201).json({
       message: 'System announcement created successfully.',

@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
 const FeePayment = require('../models/FeePayment');
+const { createNotification } = require('../utils/notificationHelper');
 
 // Helper to get Razorpay instance
 const getRazorpayInstance = () => {
@@ -541,6 +542,21 @@ exports.verifyPayment = async (req, res) => {
           paidAt: new Date(),
         });
         await feeRecord.save();
+
+        // Fire-and-forget: payment success notification
+        if (resolvedPrn) {
+          try {
+            await createNotification(
+              resolvedPrn,
+              'payment',
+              'Payment Successful',
+              'Your payment of ₹' + payAmountInRupees + ' for ' + (feeRecord.feeType || 'fee') + ' has been received. Receipt: ' + receiptNumber + '.',
+              { receiptNumber, transactionId, feeId: feeRecord._id }
+            );
+          } catch (notifErr) {
+            console.error('Payment notification error (non-fatal):', notifErr.message);
+          }
+        }
       }
     }
 

@@ -1,5 +1,6 @@
 const Attendance = require('../models/Attendance');
 const Student    = require('../models/Student');
+const { createNotification } = require('../utils/notificationHelper');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/attendance/session
@@ -89,6 +90,60 @@ exports.submitAttendance = async (req, res) => {
     });
 
     const presentStudents = record.students.filter((s) => s.present);
+
+    // Fire-and-forget: create notifications for each student in this attendance record
+    (async () => {
+      try {
+        for (const s of record.students) {
+          if (!s.prn) continue;
+          try {
+            // Plain attendance notification
+            await createNotification(
+              s.prn,
+              'attendance',
+              'Attendance Recorded',
+              'Your attendance has been recorded for ' + record.subjectName + ' on ' + record.date + '.',
+              { attendanceId: record._id, present: s.present }
+            );
+
+            // Low attendance warning: compute per-subject attendance %
+            const allRecords = await Attendance.find({
+              subjectName: record.subjectName,
+              'students.prn': s.prn,
+            }).lean();
+
+            let totalSessions = 0;
+            let presentCount = 0;
+            for (const r of allRecords) {
+              const studentEntry = r.students.find(
+                (st) => (st.prn || '').toUpperCase() === s.prn.toUpperCase()
+              );
+              if (studentEntry) {
+                totalSessions++;
+                if (studentEntry.present) presentCount++;
+              }
+            }
+
+            if (totalSessions > 0) {
+              const percentage = (presentCount / totalSessions) * 100;
+              if (percentage < 75) {
+                await createNotification(
+                  s.prn,
+                  'attendance',
+                  'Low Attendance Warning',
+                  'Your attendance in ' + record.subjectName + ' is below 75%. Please attend more classes.',
+                  { attendanceId: record._id, percentage: Math.round(percentage * 100) / 100 }
+                );
+              }
+            }
+          } catch (studentErr) {
+            console.error('Attendance notification error (non-fatal) for PRN ' + s.prn + ':', studentErr.message);
+          }
+        }
+      } catch (outerErr) {
+        console.error('Attendance notifications block error (non-fatal):', outerErr.message);
+      }
+    })();
 
     return res.status(201).json({
       message: 'Attendance submitted successfully.',

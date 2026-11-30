@@ -3,6 +3,8 @@ const EventNotice = require('../models/EventNotice');
 const Venue = require('../models/Venue');
 const AuditLog = require('../models/AuditLog');
 const { cloudinary } = require('../config/cloudinary');
+const Student = require('../models/Student');
+const { createNotification } = require('../utils/notificationHelper');
 
 // Safe AuditLog Helper
 const logAudit = async (action, req, details) => {
@@ -233,6 +235,29 @@ exports.createEventNotice = async (req, res) => {
 
     // Populate venue before returning
     await eventNotice.populate('venue');
+
+    // Fire-and-forget: fan-out event notifications to relevant students
+    (async () => {
+      try {
+        const audience = parsedTargetAudience.map((a) => (a || '').toUpperCase());
+        const shouldNotify = audience.includes('ALL') || audience.includes('STUDENT') || audience.includes('STUDENTS');
+        if (shouldNotify) {
+          const students = await Student.find({}).limit(500).lean();
+          for (const student of students) {
+            if (!student.prn) continue;
+            await createNotification(
+              student.prn,
+              'event',
+              eventNotice.title,
+              (eventNotice.description || '').substring(0, 200),
+              { eventId: eventNotice._id, eventDate: eventNotice.eventDate }
+            );
+          }
+        }
+      } catch (fanOutErr) {
+        console.error('EventNotice fan-out notification error (non-fatal):', fanOutErr.message);
+      }
+    })();
 
     return res.status(201).json({
       message: 'Event notice created successfully',

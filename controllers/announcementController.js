@@ -1,5 +1,7 @@
 const Announcement = require('../models/Announcement');
 const Submission = require('../models/Submission');
+const Student = require('../models/Student');
+const { createNotification } = require('../utils/notificationHelper');
 
 const createAnnouncement = async (req, res) => {
   try {
@@ -25,6 +27,25 @@ const createAnnouncement = async (req, res) => {
       message: 'Announcement created successfully',
       announcement
     });
+
+    // Fire-and-forget: fan-out assignment notifications to all students (max 500)
+    (async () => {
+      try {
+        const students = await Student.find({}).limit(500).lean();
+        for (const student of students) {
+          if (!student.prn) continue;
+          await createNotification(
+            student.prn,
+            'assignment',
+            'New Assignment: ' + announcement.title,
+            'Assignment "' + announcement.title + '" for ' + announcement.subject + ' is due on ' + new Date(announcement.deadline).toLocaleDateString('en-IN') + '.',
+            { announcementId: announcement._id }
+          );
+        }
+      } catch (fanOutErr) {
+        console.error('Announcement fan-out notification error (non-fatal):', fanOutErr.message);
+      }
+    })();
 
   } catch (error) {
     console.error('Create announcement error:', error);
